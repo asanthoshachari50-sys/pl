@@ -45,10 +45,20 @@ export function Nav() {
 
 export function Footer() {
   return (
-    <footer className="border-t border-border px-4 py-10 text-center">
-      <span className="pl-[0.2em] text-base font-bold tracking-[0.2em] text-white sm:text-xl">
-        MAARA STUDIOS
-      </span>
+    <footer className="flex items-center justify-center gap-2.5 border-t border-border px-4 py-10 text-white sm:gap-3">
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 62 30"
+        className="w-8 shrink-0 sm:w-10"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      >
+        <path d="M2 27 17 6 31 26 45 6 60 27 M14 27 21 17 M41 17 48 27 M24 8 31 2 38 8" />
+      </svg>
+      <span className="text-xs font-bold tracking-[0.2em] sm:text-sm">MAARA STUDIOS</span>
     </footer>
   );
 }
