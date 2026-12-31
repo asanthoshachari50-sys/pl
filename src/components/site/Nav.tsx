@@ -45,9 +45,10 @@ export function Nav() {
 
 export function Footer() {
   return (
-    <footer className="border-t border-border px-6 py-10 text-center text-sm text-muted-foreground">
-      <span className="font-display text-lg italic text-foreground">PromptLens</span> — no signup,
-      no comments, just prompts.
+    <footer className="border-t border-border px-4 py-10 text-center">
+      <span className="pl-[0.2em] text-base font-bold tracking-[0.2em] text-white sm:text-xl">
+        MAARA STUDIOS
+      </span>
     </footer>
   );
 }
