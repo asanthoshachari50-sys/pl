@@ -1,0 +1,13 @@
+# Tasks
+- [x] Remove collections and saving controls.
+- [x] Fix page errors and connect image/video/ringtone prompt uploads.
+- [x] Remove theft wording from the prompt library heading.
+- [x] Make npm installs reproducible and document local setup and AI-key requirements.
+- [x] Verify pages, eight tests, real image/audio/WEBM uploads and clipboard copying. MP4 decoding depends on browser codec support; unsupported files show a readable error.
+- [x] Add six real, openly licensed photo/video examples with matching prompts and visible creator/source/license credits.
+- [x] Make example video previews playable, keep mixed media searchable, and show the six real examples on the homepage.
+- [x] Add the no-signup image/video analyzer to the library page; keep uploads session-only.
+- [x] Support videos up to 500 MB by sampling three frames from the full clip without sending the original video file.
+- [ ] Test the video size boundary and verify the library on desktop and phone-sized screens.
+- [ ] Add and test the approved best-effort request limit; bound public API body reads and verify error responses.
+- [ ] Recheck dependency advisories, install reproducibility, security scans, and production build readiness.
