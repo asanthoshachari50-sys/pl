@@ -6,7 +6,10 @@ export function Nav() {
   const x = useSpring(scrollYProgress, { stiffness: 120, damping: 30 });
   return (
     <>
-      <motion.div style={{ scaleX: x }} className="fixed inset-x-0 top-0 z-[60] h-[2px] origin-left bg-primary" />
+      <motion.div
+        style={{ scaleX: x }}
+        className="fixed inset-x-0 top-0 z-[60] h-[2px] origin-left bg-primary"
+      />
       <motion.header
         initial={{ y: -40, opacity: 0 }}
         animate={{ y: 0, opacity: 1 }}
@@ -18,9 +21,7 @@ export function Nav() {
           PromptLens
         </Link>
         <nav className="flex items-center gap-1 text-sm">
-          {[
-            { to: "/library", label: "Library" },
-          ].map((l) => (
+          {[{ to: "/library", label: "Library" }].map((l) => (
             <Link
               key={l.to}
               to={l.to}
@@ -30,7 +31,10 @@ export function Nav() {
               {l.label}
             </Link>
           ))}
-          <Link to="/studio" className="rounded-full bg-primary px-4 py-2 font-semibold text-primary-foreground transition-transform hover:scale-105">
+          <Link
+            to="/studio"
+            className="rounded-full bg-primary px-4 py-2 font-semibold text-primary-foreground transition-transform hover:scale-105"
+          >
             Get a prompt
           </Link>
         </nav>
@@ -42,7 +46,8 @@ export function Nav() {
 export function Footer() {
   return (
     <footer className="border-t border-border px-6 py-10 text-center text-sm text-muted-foreground">
-      <span className="font-display text-lg italic text-foreground">PromptLens</span> — no signup, no comments, just prompts.
+      <span className="font-display text-lg italic text-foreground">PromptLens</span> — no signup,
+      no comments, just prompts.
     </footer>
   );
 }

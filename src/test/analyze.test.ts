@@ -32,6 +32,9 @@ describe("public analyze API security and OpenRouter integration", () => {
 
   beforeEach(() => {
     process.env = { ...originalEnv };
+    process.env["TRUSTED_CLIENT_IP_HEADER"] = "cf-connecting-ip";
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected external request"));
+    delete process.env["PUBLIC_ORIGIN"];
     delete process.env["OPENROUTER_API_KEY"];
     delete process.env["OPENROUTER_API_KEYS"];
     delete process.env["GEMINI_API_KEY"];
@@ -50,25 +53,53 @@ describe("public analyze API security and OpenRouter integration", () => {
     vi.restoreAllMocks();
   });
 
-  it("extracts client IP across Cloudflare, Nginx/Vercel, and proxy headers", () => {
+  it("trusts only the configured ingress header and rejects proxy chains", () => {
+    const req = new Request(ORIGIN, {
+      headers: {
+        "cf-connecting-ip": "1.1.1.1",
+        "x-real-ip": "2.2.2.2",
+        "x-forwarded-for": "3.3.3.3, 10.0.0.1",
+      },
+    });
+    expect(getClientIp(req)).toBe("1.1.1.1");
+    process.env["TRUSTED_CLIENT_IP_HEADER"] = "x-real-ip";
+    expect(getClientIp(req)).toBe("2.2.2.2");
+    process.env["TRUSTED_CLIENT_IP_HEADER"] = "x-forwarded-for";
+    expect(getClientIp(req)).toBe("unknown");
+    delete process.env["TRUSTED_CLIENT_IP_HEADER"];
+    delete process.env["VERCEL"];
+    expect(getClientIp(req)).toBe("unknown");
+  });
+
+  it("checks the external HTTPS origin when TLS terminates at the proxy", async () => {
+    process.env["PUBLIC_ORIGIN"] = "https://public.example";
     expect(
-      getClientIp(
-        new Request(`${ORIGIN}/api/public/analyze`, { headers: { "cf-connecting-ip": "1.1.1.1" } }),
-      ),
-    ).toBe("1.1.1.1");
+      (await handleAnalyzeRequest(makeJsonRequest({}, { Origin: "https://public.example" })))
+        .status,
+    ).toBe(503);
+    expect((await handleAnalyzeRequest(makeJsonRequest({}))).status).toBe(403);
+  });
+
+  it("rejects lookalike JSON types", async () => {
     expect(
-      getClientIp(
-        new Request(`${ORIGIN}/api/public/analyze`, { headers: { "x-real-ip": "2.2.2.2" } }),
+      (await handleAnalyzeRequest(makeJsonRequest({}, { "Content-Type": "text/application/json" })))
+        .status,
+    ).toBe(415);
+  });
+
+  it("keeps unexpected provider errors private", async () => {
+    process.env["OPENROUTER_API_KEY"] = "test";
+    vi.mocked(fetch).mockResolvedValueOnce(
+      new Response('{"message":"private detail"}', { status: 400 }),
+    );
+    const res = await handleAnalyzeRequest(
+      makeJsonRequest(
+        { kind: "image", images: ["data:image/jpeg;base64,YWJjZA=="] },
+        { "cf-connecting-ip": nextIp() },
       ),
-    ).toBe("2.2.2.2");
-    expect(
-      getClientIp(
-        new Request(`${ORIGIN}/api/public/analyze`, {
-          headers: { "x-forwarded-for": "3.3.3.3, 10.0.0.1" },
-        }),
-      ),
-    ).toBe("3.3.3.3");
-    expect(getClientIp(new Request(`${ORIGIN}/api/public/analyze`))).toBe("unknown");
+    );
+    expect(res.status).toBe(400);
+    expect(await res.text()).not.toContain("private detail");
   });
 
   it("rejects cross-origin and cross-site requests with 403", async () => {
@@ -166,7 +197,7 @@ describe("public analyze API security and OpenRouter integration", () => {
       const ok = await handleAnalyzeRequest(
         makeJsonRequest(
           { kind: "image", images: ["data:image/jpeg;base64,YWJjZA=="] },
-          { "x-forwarded-for": ip },
+          { "cf-connecting-ip": ip },
         ),
       );
       expect(ok.status).toBe(200);
@@ -175,7 +206,7 @@ describe("public analyze API security and OpenRouter integration", () => {
     const blocked = await handleAnalyzeRequest(
       makeJsonRequest(
         { kind: "image", images: ["data:image/jpeg;base64,YWJjZA=="] },
-        { "x-forwarded-for": ip },
+        { "cf-connecting-ip": ip },
       ),
     );
     expect(blocked.status).toBe(429);
@@ -538,7 +569,7 @@ describe("public analyze API security and OpenRouter integration", () => {
     const creditJson = (await creditFail.json()) as { error: string };
     expect(creditJson.error).toContain("openrouter/free");
 
-    vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(new Error("ECONNRESET"));
+    vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("ECONNRESET"));
     const netFail = await handleAnalyzeRequest(
       makeJsonRequest(
         { kind: "image", images: ["data:image/jpeg;base64,YWJjZA=="] },

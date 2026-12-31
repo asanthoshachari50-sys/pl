@@ -1,6 +1,15 @@
 export function withSecurityHeaders(response: Response, request: Request): Response {
   const headers = new Headers(response.headers);
 
+  if (!headers.has("Content-Security-Policy")) {
+    headers.set(
+      "Content-Security-Policy",
+      "frame-ancestors 'none'; object-src 'none'; base-uri 'self'",
+    );
+  }
+  headers.set("X-Frame-Options", "DENY");
+  if (new URL(request.url).pathname.startsWith("/api/"))
+    headers.set("Cache-Control", "no-store, no-transform");
   if (!headers.has("X-Content-Type-Options")) {
     headers.set("X-Content-Type-Options", "nosniff");
   }

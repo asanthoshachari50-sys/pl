@@ -12,14 +12,11 @@ export function checkAnalysisRateLimit(clientId: string, now = Date.now()) {
   const elapsed = current ? now - current.startedAt : 0;
 
   if (!current || elapsed < 0 || elapsed >= WINDOW_MS) {
+    // Keep insertion order by window start. Avoid scanning 10,000 entries per new client.
+    windows.delete(key);
     if (windows.size >= MAX_TRACKED_CLIENTS) {
-      for (const [trackedKey, bucket] of windows) {
-        if (now - bucket.startedAt >= WINDOW_MS || now < bucket.startedAt) windows.delete(trackedKey);
-      }
-      if (windows.size >= MAX_TRACKED_CLIENTS) {
-        const oldestKey = windows.keys().next().value;
-        if (oldestKey !== undefined) windows.delete(oldestKey);
-      }
+      const oldestKey = windows.keys().next().value;
+      if (oldestKey !== undefined) windows.delete(oldestKey);
     }
     windows.set(key, { startedAt: now, count: 1 });
     return { allowed: true, retryAfterSeconds: 0 };

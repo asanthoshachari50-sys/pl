@@ -80,19 +80,12 @@ async function readBodyWithinLimit(request: Request) {
 }
 
 export function getClientIp(request: Request): string {
-  const cfIp = request.headers.get("cf-connecting-ip")?.trim();
-  if (cfIp) return cfIp;
-
-  const realIp = request.headers.get("x-real-ip")?.trim();
-  if (realIp) return realIp;
-
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  if (forwardedFor) {
-    const first = forwardedFor.split(",")[0]?.trim();
-    if (first) return first;
-  }
-
-  return "unknown";
+  // Only trust a header overwritten by the single ingress that owns the origin.
+  const header =
+    process.env["TRUSTED_CLIENT_IP_HEADER"] || (process.env["VERCEL"] === "1" ? "x-real-ip" : "");
+  if (!["x-real-ip", "cf-connecting-ip", "x-forwarded-for"].includes(header)) return "unknown";
+  const ip = request.headers.get(header)?.trim();
+  return ip && /^[a-fA-F0-9:.]{2,45}$/.test(ip) ? ip : "unknown";
 }
 
 function buildUpstreamSignal(requestSignal: AbortSignal): AbortSignal {
@@ -102,7 +95,7 @@ function buildUpstreamSignal(requestSignal: AbortSignal): AbortSignal {
   return requestSignal;
 }
 
-function mapUpstreamError(status: number, fallbackMessage?: string): Response {
+function mapUpstreamError(status: number): Response {
   if (status === 401 || status === 403) {
     return Response.json(
       { error: "AI analysis authentication failed. Please verify the server API key." },
@@ -128,8 +121,8 @@ function mapUpstreamError(status: number, fallbackMessage?: string): Response {
     );
   }
   return Response.json(
-    { error: fallbackMessage || "AI analysis is unavailable right now." },
-    { status: status >= 500 ? 502 : status },
+    { error: "AI analysis is unavailable right now." },
+    { status: Number.isInteger(status) && status >= 400 && status < 500 ? status : 502 },
   );
 }
 
@@ -146,18 +139,24 @@ async function inspectFirstSseStream(
   const decoder = new TextDecoder();
   const bufferedChunks: Uint8Array[] = [];
   let textBuffer = "";
+  let bytes = 0;
 
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (value) {
+        bytes += value.byteLength;
+        if (bytes > 262144 || bufferedChunks.length >= 1024) {
+          await reader.cancel().catch(() => {});
+          return { ok: false, status: 502 };
+        }
         bufferedChunks.push(value);
         textBuffer += decoder.decode(value, { stream: !done }).replace(/\r\n/g, "\n");
       } else if (done) {
         textBuffer += decoder.decode(undefined, { stream: false }).replace(/\r\n/g, "\n");
       }
 
-      const events = textBuffer.split("\n\n");
+      const events = textBuffer.replace(/\r\n/g, "\n").split("\n\n");
       textBuffer = events.pop() ?? "";
 
       for (const part of events) {
@@ -299,7 +298,10 @@ async function tryChatCompletionsProvider(options: {
       }
 
       if (upstream.ok && upstream.body) {
-        const inspected = await inspectFirstSseStream(upstream.body);
+        const inspected = await inspectFirstSseStream(upstream.body).catch((error) => {
+          if (options.signal.aborted) throw error;
+          return { ok: false as const, status: 502, message: undefined };
+        });
         if (inspected.ok) {
           return {
             ok: true,
@@ -328,12 +330,9 @@ async function tryChatCompletionsProvider(options: {
         continue;
       }
 
-      const problem = (await upstream.json().catch(() => ({}))) as {
-        message?: string;
-        error?: { message?: string };
-      };
+      await upstream.body?.cancel().catch(() => {});
       lastStatus = upstream.ok ? 502 : upstream.status;
-      lastMessage = problem.error?.message || problem.message;
+      lastMessage = undefined;
 
       if (lastStatus === 401 || lastStatus === 403 || lastStatus === 402) {
         break; // Switch to next backup key or provider immediately.
@@ -361,7 +360,8 @@ export async function handleAnalyzeRequest(request: Request): Promise<Response> 
   const requestUrl = new URL(request.url);
   // Public, stateless analysis: no saved uploads or private data. Reject cross-origin browser calls.
   const origin = request.headers.get("origin");
-  if (origin && origin !== requestUrl.origin) {
+  const publicOrigin = process.env["PUBLIC_ORIGIN"]?.trim() || requestUrl.origin;
+  if (origin && origin !== publicOrigin) {
     return Response.json({ error: "Please upload from PromptLens." }, { status: 403 });
   }
   const fetchSite = request.headers.get("sec-fetch-site")?.toLowerCase();
@@ -370,14 +370,14 @@ export async function handleAnalyzeRequest(request: Request): Promise<Response> 
   }
 
   const contentType = request.headers.get("content-type")?.toLowerCase() ?? "";
-  if (!contentType.includes("application/json")) {
+  if (contentType.split(";")[0]?.trim() !== "application/json") {
     return Response.json({ error: "Unsupported upload format." }, { status: 415 });
   }
 
   const rawContentLength = request.headers.get("content-length");
   if (rawContentLength !== null) {
     const declaredLength = Number(rawContentLength);
-    if (!Number.isFinite(declaredLength) || declaredLength < 0) {
+    if (!Number.isSafeInteger(declaredLength) || declaredLength < 0) {
       return Response.json({ error: "Invalid upload size." }, { status: 400 });
     }
     if (declaredLength > MAX_REQUEST_BODY_BYTES) {
@@ -459,7 +459,7 @@ export async function handleAnalyzeRequest(request: Request): Promise<Response> 
         ...(geminiResult.message ? { message: geminiResult.message } : {}),
       };
       if (!geminiResult.retryable) {
-        return mapUpstreamError(lastFailure.status, lastFailure.message);
+        return mapUpstreamError(lastFailure.status);
       }
     }
 
@@ -479,7 +479,7 @@ export async function handleAnalyzeRequest(request: Request): Promise<Response> 
         ...(groqResult.message ? { message: groqResult.message } : {}),
       };
       if (!groqResult.retryable) {
-        return mapUpstreamError(lastFailure.status, lastFailure.message);
+        return mapUpstreamError(lastFailure.status);
       }
     }
 
@@ -490,7 +490,7 @@ export async function handleAnalyzeRequest(request: Request): Promise<Response> 
         url: "https://openrouter.ai/api/v1/chat/completions",
         keys: openRouterKeys,
         extraHeaders: {
-          "HTTP-Referer": requestUrl.origin,
+          "HTTP-Referer": publicOrigin,
           "X-Title": "PromptLens",
         },
         models: audio
@@ -511,7 +511,7 @@ export async function handleAnalyzeRequest(request: Request): Promise<Response> 
         ...(openRouterResult.message ? { message: openRouterResult.message } : {}),
       };
       if (!openRouterResult.retryable) {
-        return mapUpstreamError(lastFailure.status, lastFailure.message);
+        return mapUpstreamError(lastFailure.status);
       }
     }
 
@@ -577,14 +577,8 @@ export async function handleAnalyzeRequest(request: Request): Promise<Response> 
       );
 
       if (!upstream.ok || !upstream.body) {
-        const problem = (await upstream.json().catch(() => ({}))) as {
-          message?: string;
-          error?: { message?: string };
-        };
-        return mapUpstreamError(
-          upstream.ok ? 502 : upstream.status,
-          problem.error?.message || problem.message,
-        );
+        await upstream.body?.cancel().catch(() => {});
+        return mapUpstreamError(upstream.ok ? 502 : upstream.status);
       }
 
       return new Response(upstream.body, {
@@ -596,7 +590,7 @@ export async function handleAnalyzeRequest(request: Request): Promise<Response> 
       });
     }
 
-    return mapUpstreamError(lastFailure?.status ?? 503, lastFailure?.message);
+    return mapUpstreamError(lastFailure?.status ?? 503);
   } catch (error) {
     if (request.signal.aborted) return new Response(null, { status: 499 });
     console.error(
